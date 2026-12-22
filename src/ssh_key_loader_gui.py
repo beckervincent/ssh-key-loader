@@ -130,12 +130,25 @@ def set_autostart(enabled: bool) -> None:
         AUTOSTART_FILE.unlink()
 
 
+def find_askpass() -> str:
+    here = Path(__file__).resolve().parent
+    for name in ("askpass", "ssh-key-loader-askpass"):
+        if (here / name).is_file():
+            return str(here / name)
+    raise FileNotFoundError("ssh-key-loader askpass helper not found")
+
+
 def validate_key_passphrase(key_path: str, passphrase: str) -> tuple[bool, str]:
     if not os.path.exists(key_path):
         return False, f"Key file not found: {key_path}"
     try:
+        # Via askpass, not "-P": arguments are visible to other users in ps.
+        env = dict(os.environ, SKL_PASSPHRASE=passphrase, SSH_ASKPASS=find_askpass(),
+                   SSH_ASKPASS_REQUIRE="force", LC_ALL="C")
         proc = subprocess.run(
-            ["ssh-keygen", "-y", "-P", passphrase, "-f", key_path],
+            ["ssh-keygen", "-y", "-f", key_path],
+            env=env,
+            stdin=subprocess.DEVNULL,
             capture_output=True,
             text=True,
             timeout=5,

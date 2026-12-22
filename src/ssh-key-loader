@@ -119,15 +119,10 @@ export SSH_ASKPASS="$ASKPASS"
 export SSH_ASKPASS_REQUIRE=force
 
 if [ "${SKL_ROOT:-}" = 1 ]; then
-    n="${SKL_NKEYS:-0}"
-    i=0
-    while [ "$i" -lt "$n" ]; do
-        kvar="SKL_KEY_$i"
-        pvar="SKL_PASS_$i"
-        if [ -n "${!kvar:-}" ]; then
-            load /root "${!kvar}" "${!pvar:-}" || true
-        fi
-        i=$((i + 1))
+    # Key paths and passphrases arrive NUL-separated on stdin, never as arguments:
+    # pkexec and sudo log their full command line, and ps shows it to every user.
+    while IFS= read -r -d '' key && IFS= read -r -d '' pass; do
+        load /root "$key" "$pass" || true
     done
     exit 0
 fi
@@ -180,16 +175,16 @@ for k in "${KEYS[@]}"; do
 done
 
 if [ "$ADD_ROOT" = "true" ] && [ "${#LOADED_KEYS[@]}" -gt 0 ]; then
-    ENVARGS=(SKL_ROOT=1 "SKL_NKEYS=${#LOADED_KEYS[@]}" \
-        "SSH_ASKPASS=$ASKPASS" SSH_ASKPASS_REQUIRE=force)
-    i=0
-    while [ "$i" -lt "${#LOADED_KEYS[@]}" ]; do
-        ENVARGS+=("SKL_KEY_$i=${LOADED_KEYS[$i]}" "SKL_PASS_$i=${LOADED_PASS[$i]}")
-        i=$((i + 1))
-    done
+    send_keys() {  # printf is a builtin, so nothing here shows up in ps
+        local i
+        for i in "${!LOADED_KEYS[@]}"; do
+            printf '%s\0%s\0' "${LOADED_KEYS[$i]}" "${LOADED_PASS[$i]}"
+        done
+    }
 
     trap 'echo "ssh-key-loader: root authentication cancelled; keys loaded for user only." >&2; exit 0' INT
-    if ! elevate env "${ENVARGS[@]}" bash "$SELF" 2>/dev/null; then
+    if ! elevate env SKL_ROOT=1 "SSH_ASKPASS=$ASKPASS" SSH_ASKPASS_REQUIRE=force \
+        bash "$SELF" 2>/dev/null < <(send_keys 2>/dev/null); then
         echo "ssh-key-loader: root authentication cancelled or failed; keys loaded for user only." >&2
     fi
     trap - INT
